@@ -1,0 +1,62 @@
+{
+  "id": "008-stale-prices",
+  "number": "008",
+  "title": "Stale Prices",
+  "summary": "After an admin changes a price, product pages keep showing the old one, sometimes in the wrong currency.",
+  "difficulty": "Intermediate",
+  "type": "Debug",
+  "estimatedMinutes": 30,
+  "stack": [
+    "React",
+    "TypeScript",
+    "Express"
+  ],
+  "skills": [
+    "caching",
+    "cache-invalidation",
+    "express",
+    "http",
+    "debugging"
+  ],
+  "status": "live",
+  "incident": "Larkspur Roasters' shop manager raised Ethiopia Guji from £12.00 to £14.00 and the admin said \"Saved\". The catalogue changed at once, but the product page kept showing £12.00 for about ten minutes, and a customer in Dublin who had picked EUR was shown the page in pounds. Refreshing the browser changed nothing.",
+  "expectedBehavior": [
+    "Every shopper sees a product page in the currency they picked: €14.04 in EUR and US$15.24 in USD for Ethiopia Guji at £12.00.",
+    "After an admin changes a price, the product page shows the new price straight away in GBP, EUR and USD.",
+    "Product pages stay cached: a repeat request for the same page in the same currency is still an X-Cache: HIT."
+  ],
+  "evidence": [
+    "09:02:10 [admin] PATCH ethiopia-guji basePricePence 1200 → 1400",
+    "09:02:14 [cache] HIT  product:ethiopia-guji age=131s (GET /api/products/ethiopia-guji?currency=GBP) · X-Cache: HIT · price £12.00 · priceUpdatedAt 2028-05-02T08:00:00.000Z",
+    "09:03:40 [cache] HIT  product:ethiopia-guji age=217s (GET /api/products/ethiopia-guji?currency=EUR) · body \"currency\": \"GBP\", \"formatted\": \"£12.00\"",
+    "GET /api/products?currency=GBP → ethiopia-guji £14.00 · Cache-Control: no-store",
+    "npm test · product page prices › serves every shopper the price in their own currency — expected { currency: 'EUR', formatted: '€14.04' }, received { currency: 'GBP', formatted: '£12.00' }"
+  ],
+  "evidenceTitle": "shop API log · the morning of the price change",
+  "mission": "Reproduce the stale and wrong-currency product pages, work out why the cache serves them, then make price changes show immediately in every currency while keeping product pages cached.",
+  "hints": [
+    "The catalogue grid is right and the product page is wrong, and both read the same product. What does the product page have that the grid does not? Check the X-Cache header and the API log after the PATCH.",
+    "View one product in GBP and then in EUR, and call /api/_debug/cache. How many entries are there and what are their keys? Then ask what happens to an entry when the admin route changes the price.",
+    "A cache key must include everything the cached body depends on (here the currency), and every write must evict what was cached from the old data: delete the product's entries in every currency when its price changes."
+  ],
+  "prerequisites": "You need Node.js 20+ (22 recommended) and npm. No database or Docker is required.",
+  "setup": [
+    {
+      "title": "Install dependencies",
+      "commands": "npm ci\ncp .env.example .env"
+    },
+    {
+      "title": "Run the API and the shop",
+      "commands": "npm run api\nnpm run dev",
+      "note": "Use two terminals. The API listens on 127.0.0.1:3008 and logs every product-page cache HIT and MISS; the shop runs on localhost:5173. The price admin form needs ADMIN_TOKEN from .env."
+    },
+    {
+      "title": "Run the tests",
+      "commands": "npm test",
+      "note": "The tests start the real API with a fake clock, look at product pages in several currencies and change a price through the admin endpoint."
+    }
+  ],
+  "investigate": "Request a product page in GBP, then in EUR, then change its price with PATCH /api/admin/products/:id and request it again. Compare the X-Cache header, the price, the currency and priceUpdatedAt with the catalogue list, read the API log, and look at /api/_debug/cache. Then trace how routes/products.ts builds its cache key and what routes/admin.ts does after a price change. Keep the API contract, Cache-Control: no-store and the product-page cache working.",
+  "testCommand": "npm test",
+  "verifyNote": "The catalogue contract tests pass on the starter, including the cache hit and time-to-live checks. The product-price and shop tests intentionally fail until the bug is fixed: they request a product page in several currencies and check it immediately after an admin price change."
+}
